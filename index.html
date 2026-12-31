@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model volume check</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; color: #111; background: #fff; }
+  #vc-root { max-width: 44rem; margin: 1.5rem auto; padding: 0 1rem; line-height: 1.5; }
+  #vc-root * { box-sizing: border-box; }
+  #vc-root h2 { font-size: 1.3rem; margin: 0 0 1rem; }
+  #vc-root label { display: block; font-weight: 600; margin: 1rem 0 0.3rem; }
+  #vc-root input, #vc-root select, #vc-root button { font: inherit; padding: 0.55rem 0.7rem; border-radius: 6px; }
+  #vc-root input, #vc-root select { width: 100%; border: 1px solid #8a8a8a; background: #fff; color: #111; }
+  #vc-root input:disabled { background: #eee; cursor: not-allowed; }
+  #vc-root .vc-row { display: flex; gap: 0.6rem; }
+  #vc-root .vc-row input { flex: 1 1 auto; min-width: 0; }
+  #vc-root button { flex: 0 0 auto; border: 0; background: #1f4e79; color: #fff; cursor: pointer; }
+  #vc-root button:hover { background: #173b5c; }
+  #vc-root button:disabled { background: #8a8a8a; cursor: not-allowed; }
+  #vc-root .vc-hint { font-size: 0.9rem; opacity: 0.75; margin: 0.3rem 0 0; }
+  #vc-root .vc-dims { display: flex; flex-wrap: wrap; gap: 0.7rem; margin: 1rem 0 0; }
+  #vc-root .vc-dim { flex: 1 1 5rem; padding: 0.7rem; border: 1px solid rgba(128,128,128,0.5); border-radius: 8px; text-align: center; }
+  #vc-root .vc-dim b { display: block; font-size: 0.9rem; opacity: 0.75; }
+  #vc-root .vc-dim span { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #vc-root .vc-drawing { margin: 1rem 0 0; }
+  #vc-root .vc-drawing img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 1px solid rgba(128,128,128,0.5); border-radius: 8px; background: #fff; }
+  #vc-root .vc-result { margin-top: 1rem; padding: 0.9rem 1rem; border-radius: 8px; text-align: center; font-weight: 700; font-size: 1.6rem; letter-spacing: 0.08em; color: #fff; overflow-wrap: anywhere; }
+  #vc-root .vc-pass { background: #1e7e34; font-family: ui-monospace, Consolas, monospace; font-size: 1.2rem; letter-spacing: 0.03em; user-select: all; }
+  #vc-root .vc-fail { background: #b3261e; }
+  #vc-root [hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="vc-root">
+  <h2>Model volume check</h2>
+
+  <label for="vc-id">Student ID</label>
+  <input id="vc-id" inputmode="numeric" autocomplete="off">
+
+  <label for="vc-assignment">Assignment</label>
+  <select id="vc-assignment">
+    <option value="">Choose an assignment</option>
+  </select>
+
+  <p id="vc-note" class="vc-hint" aria-live="polite"></p>
+  <div id="vc-dims" class="vc-dims" aria-live="polite" hidden></div>
+
+  <div id="vc-drawing" class="vc-drawing" hidden><img id="vc-drawing-img" alt=""></div>
+
+  <form id="vc-form-vol" novalidate>
+    <label for="vc-vol">Volume</label>
+    <div class="vc-row">
+      <input id="vc-vol" inputmode="decimal" autocomplete="off" disabled>
+      <button id="vc-check" type="submit" disabled>Check</button>
+    </div>
+  </form>
+
+  <div id="vc-result" aria-live="polite"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var SALT = "3cJfPFSDWxJ2tEnnXAxpw6u2";
+  var LIST = [{"name":"1.1","img":"img/1.1.png"}];                  // [{ name, img }], img is a path or ""
+  var TOLERANCE = 0.01;                 // 1 % either side of the correct volume
+  var ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  var ID_KEY = "vc-student-id";
+
+  var DATA = {};                        // name -> { dims, rows }, filled in as assignments are opened
+  var REQUESTED = {};                   // name -> true once its data file has been asked for
+  var FAILED = {};                      // name -> true when its data file could not be loaded
+  var IMAGES = {};
+  LIST.forEach(function (a) { IMAGES[a.name] = a.img; });
+
+  var root = document.getElementById("vc-root");
+  function $(sel) { return root.querySelector(sel); }
+
+  // FNV-1a, 32 bit.
+  function fnv(text) {
+    var h = 2166136261;
+    for (var i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+  function sixChars(h) {
+    var s = "";
+    for (var i = 0; i < 6; i++) { s += ALPHABET[h & 31]; h >>>= 5; }
+    return s;
+  }
+  function variantRow(assignment, id) {
+    var rows = DATA[assignment].rows;
+    return rows[fnv(assignment + ":" + id) % rows.length];
+  }
+  // Readable pass code: assignment-studentID-volumeEntered-check.
+  // The check characters depend on the other three parts and on SALT, so a code
+  // that was typed by hand or edited does not verify.
+  function passCode(assignment, id, entered) {
+    var body = assignment + "-" + id + "-" + String(Number(entered.toFixed(2)));
+    return body + "-" + sixChars(fnv(SALT + "|" + body));
+  }
+
+  var idInput = $("#vc-id");
+  var select = $("#vc-assignment");
+  var volInput = $("#vc-vol");
+  var current = null;                   // { assignment, id, row } once both fields are filled in
+
+  LIST.forEach(function (a) {
+    var opt = document.createElement("option");
+    opt.value = a.name;
+    opt.textContent = a.name;
+    select.appendChild(opt);
+  });
+
+  // Each assignment's table is its own small file, fetched the first time it is chosen.
+  // The file calls VC_DATA(name, table).
+  window.VC_DATA = function (name, table) {
+    DATA[name] = table;
+    if (select.value === name) { refresh(); }
+  };
+  function load(name) {
+    REQUESTED[name] = true;
+    var s = document.createElement("script");
+    s.src = "data/" + encodeURIComponent(name) + ".js";
+    s.onerror = function () { FAILED[name] = true; if (select.value === name) { refresh(); } };
+    document.head.appendChild(s);
+  }
+
+  // Shows the drawing as soon as an assignment is chosen, and the dimensions as soon
+  // as there is also a usable ID.
+  function refresh() {
+    var id = idInput.value.replace(/\s+/g, "");
+    var assignment = select.value;
+    var idOk = /^\d{4,12}$/.test(id);
+    var box = $("#vc-dims");
+    var note = $("#vc-note");
+
+    $("#vc-result").innerHTML = "";
+    volInput.value = "";
+    box.innerHTML = "";
+    current = null;
+    note.textContent = "";
+
+    var src = assignment && IMAGES[assignment] ? IMAGES[assignment] : "";
+    var pic = $("#vc-drawing-img");
+    if (pic.getAttribute("src") !== src) {
+      if (src) { pic.src = src; } else { pic.removeAttribute("src"); }
+    }
+    pic.alt = src ? "Drawing for assignment " + assignment + ", with the changing dimensions marked by letters" : "";
+    $("#vc-drawing").hidden = !src;
+
+    if (assignment && FAILED[assignment]) {
+      note.textContent = "This assignment could not be loaded. Check your connection and reload the page.";
+    } else if (assignment && !DATA[assignment]) {
+      note.textContent = "Loading...";
+      if (!REQUESTED[assignment]) { load(assignment); }
+    } else if (idOk && assignment) {
+      var row = variantRow(assignment, id);
+      current = { assignment: assignment, id: id, row: row };
+      DATA[assignment].dims.forEach(function (label, i) {
+        var cell = document.createElement("div");
+        cell.className = "vc-dim";
+        var b = document.createElement("b");
+        b.textContent = label;
+        var span = document.createElement("span");
+        span.textContent = row[i];
+        cell.appendChild(b);
+        cell.appendChild(span);
+        box.appendChild(cell);
+      });
+      try { localStorage.setItem(ID_KEY, id); } catch (e) { /* storage unavailable */ }
+    } else if (assignment && id !== "") {
+      note.textContent = "Enter your student ID using numbers only.";
+    } else if (assignment) {
+      note.textContent = "Enter your student ID to see your dimensions.";
+    }
+
+    box.hidden = !current;
+    volInput.disabled = !current;
+    $("#vc-check").disabled = !current;
+  }
+
+  idInput.addEventListener("input", refresh);
+  select.addEventListener("change", refresh);
+
+  $("#vc-form-vol").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!current) { return; }
+    var result = $("#vc-result");
+    result.innerHTML = "";
+
+    var text = volInput.value.replace(/[,\s]/g, "");
+    if (text === "") { return; }
+    var entered = Number(text);
+    var correct = current.row[current.row.length - 1];
+    var pass = isFinite(entered) && Math.abs(entered - correct) <= TOLERANCE * correct;
+
+    var box = document.createElement("div");
+    box.className = "vc-result " + (pass ? "vc-pass" : "vc-fail");
+    box.textContent = pass ? passCode(current.assignment, current.id, entered) : "FAIL";
+    result.appendChild(box);
+  });
+
+  // The ID is remembered on this device, and ?a=1.1 on the address preselects an assignment.
+  try { idInput.value = localStorage.getItem(ID_KEY) || ""; } catch (e) { /* storage unavailable */ }
+  var wanted = new URLSearchParams(window.location.search).get("a");
+  if (wanted && IMAGES.hasOwnProperty(wanted)) { select.value = wanted; }
+  refresh();
+})();
+</script>
+</body>
+</html>
