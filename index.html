@@ -14,7 +14,8 @@
   #vc-root input, #vc-root select { width: 100%; border: 1px solid #8a8a8a; background: #fff; color: #111; }
   #vc-root input:disabled { background: #eee; cursor: not-allowed; }
   #vc-root .vc-row { display: flex; gap: 0.6rem; }
-  #vc-root .vc-row input { flex: 1 1 auto; min-width: 0; }
+  #vc-root .vc-row input, #vc-root .vc-row select { flex: 1 1 auto; min-width: 0; }
+  #vc-root button.vc-step { min-width: 2.8rem; font-weight: 700; }
   #vc-root button { flex: 0 0 auto; border: 0; background: #1f4e79; color: #fff; cursor: pointer; }
   #vc-root button:hover { background: #173b5c; }
   #vc-root button:disabled { background: #8a8a8a; cursor: not-allowed; }
@@ -39,9 +40,13 @@
   <input id="vc-id" inputmode="numeric" autocomplete="off">
 
   <label for="vc-assignment">Assignment</label>
-  <select id="vc-assignment">
-    <option value="">Choose an assignment</option>
-  </select>
+  <div class="vc-row">
+    <button id="vc-prev" class="vc-step" type="button" aria-label="Previous assignment" title="Previous assignment">&#9664;</button>
+    <select id="vc-assignment">
+      <option value="">Choose an assignment</option>
+    </select>
+    <button id="vc-next" class="vc-step" type="button" aria-label="Next assignment" title="Next assignment">&#9654;</button>
+  </div>
 
   <p id="vc-note" class="vc-hint" aria-live="polite"></p>
   <div id="vc-dims" class="vc-dims" aria-live="polite" hidden></div>
@@ -63,7 +68,7 @@
 (function () {
   "use strict";
   var SALT = "3cJfPFSDWxJ2tEnnXAxpw6u2";
-  var LIST = [{"name":"1.1","img":"img/1.1.png"},{"name":"1.2","img":"img/1.2.png"},{"name":"1.3","img":"img/1.3.png"},{"name":"1.6","img":"img/1.6.png"},{"name":"1.7","img":"img/1.7.png"},{"name":"1.8","img":"img/1.8.png"},{"name":"1.9","img":"img/1.9.png"}];                  // [{ name, img }], img is a path or ""
+  var LIST = [{"name":"1.1","img":"img/1.1.png"},{"name":"1.2","img":"img/1.2.png"},{"name":"1.3","img":"img/1.3.png"},{"name":"1.6","img":"img/1.6.png"},{"name":"1.7","img":"img/1.7.png"},{"name":"1.8","img":"img/1.8.png"},{"name":"1.9","img":"img/1.9.png"},{"name":"1.10","img":"img/1.10.png"}];                  // [{ name, img }], img is a path or ""
   var TOLERANCE = 0.01;                 // 1 % either side of the correct volume
   var ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   var ID_KEY = "vc-student-id";
@@ -178,10 +183,24 @@
       note.textContent = "Enter your student ID to see your dimensions.";
     }
 
-    box.hidden = !current;
+    // An assignment with one answer for everyone may have no values to show.
+    box.hidden = !current || box.children.length === 0;
     volInput.disabled = !current;
     $("#vc-check").disabled = !current;
+
+    // Option 0 is the "Choose an assignment" line, so the first real one is 1.
+    $("#vc-prev").disabled = select.selectedIndex <= 1;
+    $("#vc-next").disabled = select.selectedIndex >= select.options.length - 1;
   }
+
+  function step(by) {
+    var i = select.selectedIndex + by;
+    if (i < 1 || i > select.options.length - 1) { return; }
+    select.selectedIndex = i;
+    refresh();
+  }
+  $("#vc-prev").addEventListener("click", function () { step(-1); });
+  $("#vc-next").addEventListener("click", function () { step(1); });
 
   idInput.addEventListener("input", refresh);
   select.addEventListener("change", refresh);
